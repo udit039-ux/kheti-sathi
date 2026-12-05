@@ -1,0 +1,79 @@
+@import 'tailwindcss';
+
+@theme {
+  --font-sans: 'Noto Sans Variable', 'Noto Sans Devanagari Variable', system-ui, sans-serif;
+  --color-leaf-50: #f1f8ee;
+  --color-leaf-100: #deefd8;
+  --color-leaf-200: #bfdfb5;
+  --color-leaf-600: #2f7d32;
+  --color-leaf-700: #256428;
+  --color-leaf-900: #17361a;
+  --color-cream: #faf9f0;
+}
+
+@layer base {
+  html { scroll-behavior: smooth; }
+  body { @apply bg-cream text-leaf-900 antialiased; line-height: 1.6; }
+  h1, h2, h3 { line-height: 1.35; }
+  button, select, a { cursor: pointer; }
+  button:disabled { cursor: not-allowed; }
+  :focus-visible { outline: 3px solid #e0a100; outline-offset: 2px; }
+}
+
+@layer components {
+  .card { @apply rounded-2xl border border-leaf-100 bg-white p-5 shadow-sm; }
+  .btn { @apply inline-flex min-h-12 items-center justify-center gap-2 rounded-xl bg-leaf-600 px-5 py-2 font-semibold text-white hover:bg-leaf-700 disabled:opacity-50; }
+  .btn-light { @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-xl border border-leaf-200 bg-white px-4 py-2 font-semibold text-leaf-700 hover:bg-leaf-50; }
+  .field { @apply min-h-12 w-full rounded-xl border border-leaf-200 bg-white px-3 py-2 text-base; }
+  .page-title { @apply text-2xl font-bold sm:text-3xl; }
+}
+
+/* Chat Prose styling for rendered markdown from Gemini */
+.chat-prose h1, .chat-prose h2, .chat-prose h3, .chat-prose h4 {
+  font-weight: 700;
+  color: #17361a;
+  margin-top: 0.75rem;
+  margin-bottom: 0.25rem;
+}
+.chat-prose h1 { font-size: 1.25rem; }
+.chat-prose h2 { font-size: 1.125rem; }
+.chat-prose h3 { font-size: 1rem; }
+.chat-prose p {
+  margin-top: 0.25rem;
+  margin-bottom: 0.5rem;
+  line-height: 1.6;
+}
+.chat-prose ul {
+  list-style-type: disc;
+  padding-left: 1.25rem;
+  margin-top: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.chat-prose ol {
+  list-style-type: decimal;
+  padding-left: 1.25rem;
+  margin-top: 0.25rem;
+  margin-bottom: 0.5rem;
+}
+.chat-prose li {
+  margin-top: 0.15rem;
+  margin-bottom: 0.15rem;
+}
+.chat-prose hr {
+  border: 0;
+  border-top: 1px solid #bfdfb5;
+  margin: 0.75rem 0;
+}
+.chat-prose strong {
+  font-weight: 700;
+  color: inherit;
+}
+.chat-prose em {
+  font-style: italic;
+}
+.chat-prose code {
+  background: rgba(0, 0, 0, 0.05);
+  padding: 0.15rem 0.35rem;
+  border-radius: 0.25rem;
+  font-size: 0.875em;
+}
