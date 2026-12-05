@@ -1,128 +1,116 @@
-# Kheti Sathi (खेती साथी) 🌾
-**An Autonomous Agentic AI Farming Assistant for Nepali Farmers**
+# Kheti Sathi (खेती साथी)
 
-Kheti Sathi is a full-stack, production-ready AI farming assistant for Nepal. It integrates **disease pathology diagnosis (including photo analysis via Gemini Vision)**, **hyperlocal weather forecasting with spraying/harvesting suitability**, and **wholesale market pricing (from 356k+ Kalimati records)**, wrapped in a bilingual **React + Vite frontend** and protected by a deterministic **Safety Gate**.
+**A bilingual AI farming assistant prototype for farmers in Nepal.**
 
----
+Kheti Sathi brings crop-problem guidance, weather information, and Kalimati wholesale-market data together in an English and Nepali web app. It combines reference data and conventional software checks with AI-generated responses; it is a buildathon project, not a certified agricultural advisory service.
 
-## Architecture Overview
+## What it does
 
-```text
-               Farmer (Devanagari, Romanized Nepali, or English)
-                                        │
-                                        ▼
-                   React + Vite Web App (Tailwind / Lucide)
-                                        │
-                             FastAPI Backend (/api/v1)
-                                        │
-                             Root Router (ADK Agent)
-                                        │
-      ┌────────────────────────┬────────┴────────────────┬────────────────────────┐
-      ▼                        ▼                         ▼                        ▼
-Diagnosis Specialist     Weather Specialist       Market Specialist          Safety Gate
- (Gemini Vision + MCP)  (Open-Meteo + Cache)     (kalimati.db / 356k)     (Chemical Audit)
-      │                        │                         │                        │
-crop_guide.csv           Real-time / Cache         kalimati.db            Blocks Banned /
-(NARC / DoA Nepal)       Forecast + Spray Window   (Kalimati Benchmark)   Unlisted Pesticides
-```
+- **Crop guidance:** Looks up crop problems and recommended actions in `data/crop_guide.csv`. Unknown or unmatched cases are referred to a local agriculture office.
+- **Weather:** Retrieves forecasts from [Open-Meteo](https://open-meteo.com/) and provides spray/harvest suitability guidance. If the service is unavailable, the API can return an offline baseline rather than a live forecast.
+- **Market prices:** Shows the latest available records in the bundled Kalimati market database. These are historical recorded wholesale prices, not live quotes or forecasts.
+- **AI assistant:** Uses Gemini when an API key is configured, then attempts a local Ollama model if Gemini is unavailable. A local rule-based response is the final fallback.
+- **Safety checks:** Checks prompts and generated replies for a configured set of prohibited/high-hazard pesticide names and some unregistered chemical terms. This is a limited safeguard, not a complete pesticide approval system.
+- **Web interface:** React and Vite frontend with English and Nepali UI, chat, diagnosis, weather, and market pages.
 
----
-
-## Key Features
-
-1. **Full-Stack Web Interface (React 19 + Vite + Tailwind CSS)**:
-   - **Assistant**: Natural chat in Devanagari, Romanized Nepali, or English.
-   - **Diagnosis**: Crop disease identifier with support for photo uploads (analyzed via Gemini Vision) and instant DoA safe remedies.
-   - **Weather**: Hyperlocal weather across Nepal districts with automated **Spray Suitability** and **Harvest Suitability** verdicts.
-   - **Market Prices**: Instant search and filtering across 90+ Kalimati commodities with historical min, max, and average NPR rates.
-   - **Bilingual Context**: Instant one-click language toggle between English and Nepali (नेपाली).
-
-2. **Deterministic Safety Gate & Zero Hallucination**:
-   - Outbound recommendations are audited against approved active ingredients in `data/crop_guide.csv`.
-   - Any hallucination or unauthorized high-hazard chemical (*chlorpyrifos, monocrotophos, paraquat*) is blocked and replaced with an official referral to the local **Agriculture Knowledge Center (कृषि ज्ञान केन्द्र)** or **Municipality Agriculture Branch (गाउँपालिका कृषि शाखा)**.
-
-3. **Sub-Millisecond Market Engine**:
-   - Built from 356,323 historical Kalimati wholesale records (2013–2025) indexed in SQLite (`kalimati.db`).
-   - Query response time: **< 1 ms**.
-
-4. **Offline-Resilient Weather**:
-   - Real-time Open-Meteo forecasts with automatic disk caching so intermittent rural connectivity still returns cached advisories with clear timestamps.
-
----
-
-## Directory Structure
+## How it is put together
 
 ```text
-kheti-sathi/
-├── run.sh                     # One-command full-stack startup script
-├── README.md                  # Complete project guide
-├── AGENTS.md                  # Antigravity agent guidelines & safety rules
-├── .env                       # API keys (GOOGLE_API_KEY / GEMINI_API_KEY)
-├── data/
-│   ├── crop_guide.csv         # NARC/DoA pathology, symptoms & allowed treatments
-│   ├── kalimati.db            # Indexed SQLite database (356k+ Kalimati records)
-│   ├── kalimati_tarkari_dataset_merged_cleaned.csv  # Raw historical Kalimati dataset
-│   └── cache/                 # Weather disk cache
-├── frontend/
-│   └── kheti-sathi-frontend/  # React 19 + Vite frontend application
-│       ├── dist/              # Production static bundle
-│       ├── src/               # React components, pages, and services
-│       └── tests/             # Vitest frontend service test suite
-├── kheti_sathi/
-│   ├── server.py              # FastAPI production backend (implements API_CONTRACT.md)
-│   ├── agent.py               # Multi-agent root router and specialist agents (ADK)
-│   ├── weather.py             # Open-Meteo weather tool with offline fallback
-│   └── safety_gate.py         # Agrochemical safety audit scanner & interceptor
-├── mcp_server/
-│   └── kheti_data.py          # FastMCP / MCPServer for crop pathology and market pricing
-└── evals/
-    ├── cases.json             # 20 multilingual evaluation scenarios
-    ├── runner.py              # Automated test harness & benchmark evaluator
-    └── results/summary.json   # Benchmark execution records
+React + Vite web app
+        │  /api/v1
+        ▼
+FastAPI backend ─── Gemini API / local Ollama fallback
+        ├────────── crop_guide.csv
+        ├────────── Kalimati SQLite database
+        └────────── Open-Meteo forecast service
+
+Additional modules: Google ADK agent setup and MCP data tools
 ```
 
----
+The web app is served by `kheti_sathi.server`. The repository also contains a Google ADK agent definition (`kheti_sathi/agent.py`) and an MCP data server (`mcp_server/kheti_data.py`); these are separate modules and are not the web server's request router.
 
-## Running the Application
+## Run locally
 
-### Option A: Unified Full-Stack Run (Recommended)
-Run the entire app (backend API + compiled frontend) on port 8000:
-```bash
-cd ~/kheti-sathi
-./run.sh
+### Requirements
+
+- Python with `venv` support
+- Node.js `^20.19.0` or `>=22.12.0`
+- A Gemini API key for cloud model responses (optional for the local/rule-based fallback)
+- Ollama and a locally installed model if you want to use the local LLM fallback
+
+### 1. Configure the backend
+
+From the repository root, create and activate a virtual environment in PowerShell:
+
+```powershell
+py -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+pip install fastapi "uvicorn[standard]" python-dotenv httpx google-genai python-multipart mcp google-adk litellm
+Copy-Item .env.example .env
 ```
-Open **`http://localhost:8000`** in your browser.
 
-### Option B: Frontend Development Mode
-If you want hot-reloading for frontend modifications:
-1. Start the FastAPI backend:
-   ```bash
-   cd ~/kheti-sathi
-   source .venv/bin/activate
-   python -m uvicorn kheti_sathi.server:app --port 8000
-   ```
-2. In a second terminal, start the Vite dev server:
-   ```bash
-   cd ~/kheti-sathi/frontend/kheti-sathi-frontend
-   npm run dev
-   ```
-   Open **`http://localhost:5173`**.
+Add your Gemini key to `.env` as `GOOGLE_API_KEY` or `GEMINI_API_KEY`. Do not commit `.env` or share your key.
 
----
+### 2. Build the frontend
 
-## Running the Tests
+```powershell
+cd frontend\kheti-sathi-frontend
+npm ci
+npm run build
+cd ..\..
+```
 
-### 1. Frontend Test Suite
-```bash
-cd ~/kheti-sathi/frontend/kheti-sathi-frontend
+### 3. Start the app
+
+From the repository root:
+
+```powershell
+python -m uvicorn kheti_sathi.server:app --host 127.0.0.1 --port 8080
+```
+
+Open [http://localhost:8080](http://localhost:8080). The API is under `/api/v1`; for example, `/api/v1/health`.
+
+For frontend development with hot reload, start the backend as above, then in a second terminal:
+
+```powershell
+cd frontend\kheti-sathi-frontend
+Copy-Item .env.example .env
+npm ci
+npm run dev
+```
+
+The frontend `.env` should set `VITE_API_BASE_URL=http://localhost:8080/api/v1`. Open the Vite URL printed in the terminal.
+
+On Unix-like systems, `./run.sh` builds the frontend if needed and starts the backend on port `8080`. It expects the Python environment at `.venv/`.
+
+## Checks
+
+```powershell
+cd frontend\kheti-sathi-frontend
 npm test
+npm run lint
+npm run build
+cd ..\..
+python evals\runner.py
 ```
-*(11/11 tests passing: translations, response checks, stale weather handling, CSV price filters, error mapping)*.
 
-### 2. Backend & Agent Evaluation Suite
-```bash
-cd ~/kheti-sathi
-source .venv/bin/activate
-python evals/runner.py
-```
-*(20/20 benchmark scenarios passing: 100% pass rate)*.
+The Python evaluation runner checks local data/helper behavior against 20 scenarios; it does not evaluate live Gemini answers or prove end-to-end accuracy.
+
+## Important limitations
+
+- AI responses can be inaccurate. Confirm consequential crop-treatment decisions with a qualified local agriculture technician or the municipality agriculture branch.
+- The pesticide scanner uses a finite list and text patterns; it cannot guarantee that every recommendation is approved, safe, or appropriate for a specific crop.
+- Market values are the latest records included in the bundled dataset and may be out of date. Check the displayed record date before relying on a price.
+- Weather advisories depend on forecast availability and approximate location data; offline responses are not current forecasts.
+- Treat photo-based diagnosis and all AI-generated recommendations as experimental. This project has not been independently validated for field use.
+- There is no public hosted demo configured in this repository; run it locally using the steps above.
+
+## Team
+
+Group project by:
+
+- Nishant Kushwaha
+- Udit Adhikari
+- Krishana Kumar Nayak
+- Rajendra Bhatta
