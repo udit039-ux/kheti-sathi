@@ -5,8 +5,15 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import multer from 'multer'
-import { generateChatReply, generateDiagnosis, hasGeminiKey } from './server/gemini.js'
-import { lookupCropProblem, readCropGuide } from './server/khetiData.js'
+import {
+  formatGeminiError,
+  generateChatReply,
+  generateDiagnosis,
+  getApiKeys,
+  getOllamaConfig,
+  hasGeminiKey,
+} from './server/gemini.js'
+import { getAllMarketPrices, getMarketPrice, lookupCropProblem, readCropGuide } from './server/khetiData.js'
 import { applySafetyGate, scanForUnauthorizedChemicals } from './server/safetyGate.js'
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url))
@@ -27,17 +34,20 @@ const weatherCache = new Map()
 
 // 1. Health Endpoint
 app.get('/api/v1/health', (req, res) => {
+  const { model: ollamaModel } = getOllamaConfig()
   res.json({
     status: 'ok',
     image_diagnosis: hasGeminiKey(),
-    models_available: ['gemini-4-hydrogen'],
+    models_available: ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'],
+    configured_keys: getApiKeys().length,
+    ollama_model: ollamaModel,
   })
 })
 
 // 2. Market Prices Endpoint
 app.get('/api/v1/market-prices', (req, res) => {
   res.json({
-    prices: [],
+    prices: getAllMarketPrices(),
     source: 'Kalimati Fruits & Vegetable Market Development Board (KFVMDB)',
   })
 })
@@ -195,7 +205,8 @@ app.post('/api/v1/diagnosis', upload.single('image'), async (req, res) => {
           matches.push(aiDiag)
         } catch (err) {
           if (imageFile && matches.length === 0) {
-            return res.status(502).json({ error: err.message || 'Image diagnosis failed.' })
+            const formatted = formatGeminiError(err)
+            return res.status(formatted.status).json({ error: formatted.message })
           }
         }
       } else if (imageFile) {
@@ -249,6 +260,19 @@ app.post('/api/v1/chat', async (req, res) => {
     const contextNotes = []
     const msgLower = userMsg.toLowerCase()
 
+    if (['price', 'rate', 'cost', 'भाउ', 'दर', 'कति'].some((w) => msgLower.includes(w) || userMsg.includes(w))) {
+      for (const crop of ['tomato', 'potato', 'onion', 'ginger', 'cabbage', 'cauliflower', 'apple', 'garlic']) {
+        if (msgLower.includes(crop) || userMsg.includes(crop)) {
+          const pData = getMarketPrice(crop)
+          if (pData) {
+            contextNotes.push(`Market Price Data for ${crop}: ${JSON.stringify(pData)}`)
+            sources.push('Kalimati Wholesale Market Database')
+          }
+          break
+        }
+      }
+    }
+
     if (['weather', 'rain', 'spray', 'हावापानी', 'मौसम', 'पानी', 'छर्ने'].some((w) => msgLower.includes(w) || userMsg.includes(w))) {
       sources.push('Open-Meteo Meteorological Service')
     }
@@ -297,7 +321,8 @@ app.post('/api/v1/chat', async (req, res) => {
       escalate,
     })
   } catch (err) {
-    res.status(500).json({ error: err.message || 'Assistant request failed.' })
+    const formatted = formatGeminiError(err)
+    res.status(formatted.status).json({ error: formatted.message })
   }
 })
 

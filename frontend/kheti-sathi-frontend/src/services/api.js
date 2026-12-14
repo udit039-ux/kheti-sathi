@@ -8,11 +8,12 @@ export const API_BASE_URL = (
 
 /** kind: 'offline' | 'timeout' | 'notReady' | 'server' | 'badResponse' */
 export class ApiError extends Error {
-  constructor(kind, status) {
-    super(status ? `${kind} (${status})` : kind)
+  constructor(kind, status, detail) {
+    super(detail || (status ? `${kind} (${status})` : kind))
     this.name = 'ApiError'
     this.kind = kind
     this.status = status
+    this.detail = detail
   }
 }
 
@@ -38,7 +39,15 @@ export async function request(path, { method = 'GET', body, params, signal, time
     })
     if (!response.ok) {
       const kind = response.status === 404 || response.status === 501 ? 'notReady' : 'server'
-      throw new ApiError(kind, response.status)
+      let detail
+      try {
+        const errBody = await response.clone().json()
+        if (typeof errBody?.error === 'string' && errBody.error.trim()) detail = errBody.error.trim()
+        else if (typeof errBody?.detail === 'string' && errBody.detail.trim()) detail = errBody.detail.trim()
+      } catch {
+        // ignore non-JSON error bodies
+      }
+      throw new ApiError(kind, response.status, detail)
     }
     try {
       return await response.json()

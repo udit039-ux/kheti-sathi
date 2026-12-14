@@ -173,3 +173,58 @@ export function lookupCropProblem(crop, symptom = '') {
 
   return matches
 }
+
+export function getAllMarketPrices() {
+  const candidates = [
+    path.join(DATA_DIR, 'kalimati_tarkari_dataset_merged_cleaned.csv'),
+    path.join(DATA_DIR, 'prices.csv'),
+  ]
+  const csvPath = candidates.find((p) => fs.existsSync(p))
+  if (!csvPath) return []
+
+  const raw = fs.readFileSync(csvPath, 'utf-8')
+  const lines = raw.split(/\r?\n/).filter((line) => line.trim().length > 0)
+  if (lines.length < 2) return []
+
+  const headers = parseCsvLine(lines[0]).map((h) => h.trim().toLowerCase())
+  const nameIdx = headers.indexOf('name')
+  const dateIdx = headers.indexOf('date')
+  const avgIdx = headers.indexOf('average')
+  if (nameIdx === -1 || dateIdx === -1 || avgIdx === -1) return []
+
+  const latestByCrop = new Map()
+  for (let i = 1; i < lines.length; i += 1) {
+    const cols = parseCsvLine(lines[i])
+    const rawName = (cols[nameIdx] || '').trim()
+    const date = (cols[dateIdx] || '').trim()
+    const avg = Number.parseFloat(cols[avgIdx])
+    if (!rawName || !date || !Number.isFinite(avg) || avg <= 0) continue
+
+    const prev = latestByCrop.get(rawName)
+    if (!prev || date > prev.date) {
+      latestByCrop.set(rawName, {
+        crop: rawName.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        market: 'Kalimati, Kathmandu',
+        date,
+        price_per_kg: Math.round(avg * 100) / 100,
+      })
+    }
+  }
+
+  return Array.from(latestByCrop.values()).sort((a, b) => a.crop.localeCompare(b.crop))
+}
+
+export function getMarketPrice(crop) {
+  const target = normalizeCropName(crop)
+  const prices = getAllMarketPrices()
+  const match = prices.find((p) => normalizeCropName(p.crop) === target || p.crop.toLowerCase().includes(target))
+  if (!match) return null
+  return {
+    crop: target,
+    market: match.market,
+    date: match.date,
+    average_price_per_kg: match.price_per_kg,
+    currency: 'NPR',
+  }
+}
+

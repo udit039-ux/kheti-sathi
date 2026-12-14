@@ -1,21 +1,78 @@
 import { GoogleGenAI, Type } from '@google/genai'
 
-const MODEL_NAME = 'gemini-4-hydrogen'
+const PRIMARY_MODEL = 'gemini-4-hydrogen'
+const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
+const CANDIDATE_MODELS = [PRIMARY_MODEL, FALLBACK_MODEL]
 
-export function getApiKey() {
-  const key = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || ''
-  return key.trim()
+function isPlaceholderKey(value) {
+  const v = String(value || '').trim()
+  if (!v) return true
+  const lower = v.toLowerCase()
+  return (
+    lower.startsWith('your_') ||
+    lower.includes('your_api_key') ||
+    lower.includes('placeholder') ||
+    lower.startsWith('<') ||
+    v.length < 15
+  )
+}
+
+export function getApiKeys() {
+  const rawKeys = [process.env.GEMINI_API_KEY, process.env.GOOGLE_API_KEY]
+  const valid = []
+  for (const raw of rawKeys) {
+    const trimmed = String(raw || '').trim()
+    if (!isPlaceholderKey(trimmed) && !valid.includes(trimmed)) {
+      valid.push(trimmed)
+    }
+  }
+  return valid
 }
 
 export function hasGeminiKey() {
-  return getApiKey().length > 0
+  return getApiKeys().length > 0
 }
 
-function createClient() {
-  const apiKey = getApiKey()
-  if (!apiKey) {
-    throw new Error('GEMINI_API_KEY is not configured on the server.')
+export function getOllamaConfig() {
+  const baseUrl = String(process.env.OLLAMA_API_BASE || 'http://localhost:11434').replace(/\/+$/, '')
+  const model = String(process.env.OLLAMA_MODEL || 'qwen2.5:7b').replace('ollama_chat/', '').trim()
+  return { baseUrl, model }
+}
+
+export function formatGeminiError(err) {
+  const raw = String(err?.message || err || 'Upstream AI service error.')
+  console.error('[Gemini Error]', raw)
+  if (raw.includes('not configured')) {
+    return {
+      status: 503,
+      message: 'AI service is not configured. Please check GEMINI_API_KEY in Settings > Secrets.',
+    }
   }
+  if (raw.includes('API_KEY_INVALID') || raw.includes('API key not valid') || raw.includes('PERMISSION_DENIED')) {
+    return {
+      status: 502,
+      message: 'The configured Gemini API key is invalid or unauthorized. Please check GEMINI_API_KEY in Settings > Secrets.',
+    }
+  }
+  if (raw.includes('RESOURCE_EXHAUSTED') || raw.includes('429')) {
+    return {
+      status: 429,
+      message: 'AI service quota or rate limit reached. Please try again in a moment.',
+    }
+  }
+  if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
+    return {
+      status: 503,
+      message: 'The AI model is temporarily busy due to high demand. Please try again in a few seconds.',
+    }
+  }
+  return {
+    status: 500,
+    message: 'AI service encountered an unexpected error. Please try again.',
+  }
+}
+
+function createClient(apiKey) {
   return new GoogleGenAI({
     apiKey,
     httpOptions: {
@@ -26,8 +83,68 @@ function createClient() {
   })
 }
 
+function isTransientError(err) {
+  const msg = String(err?.message || err || '')
+  return msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429')
+}
+
+async function generateWithRetry(buildParams) {
+  const apiKeys = getApiKeys()
+  if (apiKeys.length === 0) {
+    throw new Error('GEMINI_API_KEY is not configured on the server.')
+  }
+
+  let lastError = null
+  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx += 1) {
+    const ai = createClient(apiKeys[keyIdx])
+    for (const model of CANDIDATE_MODELS) {
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        try {
+          const response = await ai.models.generateContent(buildParams(model))
+          return { response, model, keyIndex: keyIdx + 1 }
+        } catch (err) {
+          lastError = err
+          if (isTransientError(err)) {
+            await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)))
+            continue
+          }
+          break
+        }
+      }
+    }
+  }
+  throw lastError
+}
+
+async function tryOllamaFallback({ prompt, systemInstruction, history = [] }) {
+  const { baseUrl, model } = getOllamaConfig()
+  const messages = [{ role: 'system', content: systemInstruction }]
+  for (const turn of history) {
+    const content = typeof turn?.content === 'string' ? turn.content.trim() : ''
+    if (!content) continue
+    const role = turn.role === 'assistant' || turn.role === 'model' || turn.role === 'bot' ? 'assistant' : 'user'
+    messages.push({ role, content })
+  }
+  messages.push({ role: 'user', content: prompt })
+
+  const resp = await fetch(`${baseUrl}/api/chat`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model, messages, stream: false }),
+    signal: AbortSignal.timeout(3000),
+  })
+  if (!resp.ok) {
+    throw new Error(`Ollama HTTP ${resp.status}`)
+  }
+  const data = await resp.json()
+  const text = data?.message?.content?.trim()
+  if (!text) {
+    throw new Error('Ollama returned an empty response.')
+  }
+  return { text, provider: `Ollama Local (${model})` }
+}
+
 export async function generateChatReply({ prompt, systemInstruction, history = [] }) {
-  const ai = createClient()
   const contents = []
 
   for (const turn of history) {
@@ -45,19 +162,27 @@ export async function generateChatReply({ prompt, systemInstruction, history = [
     parts: [{ text: prompt }],
   })
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
-    contents,
-    config: {
-      systemInstruction,
-    },
-  })
+  try {
+    const { response, model, keyIndex } = await generateWithRetry((m) => ({
+      model: m,
+      contents,
+      config: {
+        systemInstruction,
+      },
+    }))
 
-  const text = response.text?.trim()
-  if (!text) {
-    throw new Error('Model returned an empty response.')
+    const text = response.text?.trim()
+    if (!text) {
+      throw new Error('Model returned an empty response.')
+    }
+    return { text, provider: `${model} (Key #${keyIndex})` }
+  } catch (geminiErr) {
+    try {
+      return await tryOllamaFallback({ prompt, systemInstruction, history })
+    } catch {
+      throw geminiErr
+    }
   }
-  return { text, provider: MODEL_NAME }
 }
 
 export async function generateDiagnosis({
@@ -67,8 +192,6 @@ export async function generateDiagnosis({
   imageBuffer = null,
   mimeType = 'image/jpeg',
 }) {
-  const ai = createClient()
-
   const systemInstruction =
     'You are an expert plant pathologist assisting Nepali farmers. ' +
     `Respond in ${language === 'en' ? 'English' : 'Nepali (with English/scientific disease name in parentheses if helpful)'}. ` +
@@ -90,8 +213,8 @@ export async function generateDiagnosis({
     text: `Crop: ${crop}\nSymptoms: ${symptoms}\nPlease diagnose this crop problem.`,
   })
 
-  const response = await ai.models.generateContent({
-    model: MODEL_NAME,
+  const { response } = await generateWithRetry((m) => ({
+    model: m,
     contents: { parts },
     config: {
       systemInstruction,
@@ -119,7 +242,7 @@ export async function generateDiagnosis({
         required: ['problem', 'symptoms', 'safe_action', 'escalate'],
       },
     },
-  })
+  }))
 
   const jsonText = (response.text ?? '{}').trim()
   const parsed = JSON.parse(jsonText)

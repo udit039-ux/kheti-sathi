@@ -19,6 +19,7 @@ export function ErrorMessage({ error, title, onRetry }) {
         <AlertTriangle aria-hidden className="mt-1 h-5 w-5 shrink-0" />
         <span>{title && `${title} `}{t(`error.${error?.kind ?? 'server'}`)}</span>
       </p>
+      {error?.detail && <p className="mt-1 pl-7 text-sm text-red-800">{error.detail}</p>}
       {onRetry && (
         <button type="button" onClick={onRetry} className="btn-light mt-3">
           <RefreshCw aria-hidden className="h-4 w-4" />{t('common.retry')}
