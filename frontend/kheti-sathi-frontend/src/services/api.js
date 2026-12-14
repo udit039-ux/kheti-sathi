@@ -1,6 +1,9 @@
-// One place for every call to the FastAPI backend.
+// One place for every call to the backend API.
+const envBase = (import.meta.env.VITE_API_BASE_URL || '').trim()
+const isLocalEnvUrl = /^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?(\/|$)/i.test(envBase)
+
 export const API_BASE_URL = (
-  import.meta.env.VITE_API_BASE_URL || '/api/v1'
+  !envBase || isLocalEnvUrl ? '/api/v1' : envBase
 ).replace(/\/+$/, '')
 
 /** kind: 'offline' | 'timeout' | 'notReady' | 'server' | 'badResponse' */
