@@ -1,0 +1,8 @@
+{
+  "name": "Kheti Sathi",
+  "description": "A bilingual AI farming assistant for Nepali farmers providing crop diagnosis, weather advisories, and market prices.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
