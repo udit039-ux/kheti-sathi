@@ -1,8 +1,9 @@
-import { GoogleGenAI, Type } from '@google/genai'
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai'
 
 const PRIMARY_MODEL = 'gemini-4-hydrogen'
 const FALLBACK_MODEL = 'gemini-3.5-flash-lite'
 const CANDIDATE_MODELS = [PRIMARY_MODEL, FALLBACK_MODEL]
+const MODEL_TIMEOUT_MS = 18000
 
 function isPlaceholderKey(value) {
   const v = String(value || '').trim()
@@ -60,6 +61,12 @@ export function formatGeminiError(err) {
       message: 'AI service quota or rate limit reached. Please try again in a moment.',
     }
   }
+  if (err?.name === 'AbortError' || err?.name === 'TimeoutError' || raw.includes('aborted') || raw.includes('timed out')) {
+    return {
+      status: 504,
+      message: 'The AI service took too long to respond. Please try again.',
+    }
+  }
   if (raw.includes('503') || raw.includes('UNAVAILABLE')) {
     return {
       status: 503,
@@ -83,9 +90,26 @@ function createClient(apiKey) {
   })
 }
 
-function isTransientError(err) {
+function withModelDefaults(params, model) {
+  const config = {
+    ...(params.config || {}),
+    abortSignal: AbortSignal.timeout(MODEL_TIMEOUT_MS),
+  }
+  if (model === PRIMARY_MODEL && !config.thinkingConfig) {
+    config.thinkingConfig = { thinkingLevel: ThinkingLevel.LOW }
+  }
+  return { ...params, model, config }
+}
+
+function isKeyOrQuotaError(err) {
   const msg = String(err?.message || err || '')
-  return msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429')
+  return (
+    msg.includes('429') ||
+    msg.includes('RESOURCE_EXHAUSTED') ||
+    msg.includes('API_KEY_INVALID') ||
+    msg.includes('API key not valid') ||
+    msg.includes('PERMISSION_DENIED')
+  )
 }
 
 async function generateWithRetry(buildParams) {
@@ -95,19 +119,17 @@ async function generateWithRetry(buildParams) {
   }
 
   let lastError = null
-  for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx += 1) {
-    const ai = createClient(apiKeys[keyIdx])
-    for (const model of CANDIDATE_MODELS) {
-      for (let attempt = 0; attempt < 2; attempt += 1) {
-        try {
-          const response = await ai.models.generateContent(buildParams(model))
-          return { response, model, keyIndex: keyIdx + 1 }
-        } catch (err) {
-          lastError = err
-          if (isTransientError(err)) {
-            await new Promise((resolve) => setTimeout(resolve, 600 * (attempt + 1)))
-            continue
-          }
+  for (const model of CANDIDATE_MODELS) {
+    for (let keyIdx = 0; keyIdx < apiKeys.length; keyIdx += 1) {
+      const ai = createClient(apiKeys[keyIdx])
+      try {
+        const params = withModelDefaults(buildParams(model), model)
+        const response = await ai.models.generateContent(params)
+        return { response, model, keyIndex: keyIdx + 1 }
+      } catch (err) {
+        lastError = err
+        console.warn(`[Gemini] ${model} (Key #${keyIdx + 1}) failed:`, err?.message || err)
+        if (!isKeyOrQuotaError(err)) {
           break
         }
       }
@@ -117,6 +139,9 @@ async function generateWithRetry(buildParams) {
 }
 
 async function tryOllamaFallback({ prompt, systemInstruction, history = [] }) {
+  if (!String(process.env.OLLAMA_API_BASE || '').trim()) {
+    throw new Error('Ollama is not configured.')
+  }
   const { baseUrl, model } = getOllamaConfig()
   const messages = [{ role: 'system', content: systemInstruction }]
   for (const turn of history) {

@@ -296,6 +296,7 @@ app.post('/api/v1/chat', async (req, res) => {
       '- CONVERSATIONAL CONTINUITY: You remember the full prior chat history. If the farmer provides their location, crop, or farming setup in response to your previous question, immediately use that context to give them the specific advice they asked for without re-introducing yourself or restarting the greeting.\n' +
       '- Always emphasize organic remedies (Trichoderma, neem, farmyard manure, crop rotation).\n' +
       '- Format responses using Markdown (### Headings, * Bullet items, **bold highlights**, --- dividers).\n' +
+      '- Keep answers practical, clear, and concise (around 150-250 words unless step-by-step instructions are essential) so farmers receive fast replies.\n' +
       '- NEVER invent synthetic chemical doses or unapproved pesticides.\n' +
       '- If a disease is severe or unknown, advise consulting the local municipality agriculture officer (गाउँपालिका कृषि शाखा / कृषि ज्ञान केन्द्र).'
 
